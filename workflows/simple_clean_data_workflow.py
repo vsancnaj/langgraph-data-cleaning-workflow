@@ -58,7 +58,18 @@ def summarize_data(state: DataState) -> DataState:
     parts.append("\n\nMISSING VALUE COUNTS:\n")
     missing_counts = state["df"].isnull().sum()
     parts.append(missing_counts.to_string())
-    
+
+    # 4. Explicit outlier counts (same IQR rule as remove_outliers)
+    parts.append("\n\nOUTLIER COUNTS (IQR method):\n")
+    for col in state["df"].select_dtypes(include="number").columns:
+        Q1 = state["df"][col].quantile(0.25)
+        Q3 = state["df"][col].quantile(0.75)
+        IQR = Q3 - Q1
+        lower_bound = Q1 - 1.5 * IQR
+        upper_bound = Q3 + 1.5 * IQR
+        outliers = ((state["df"][col] < lower_bound) | (state["df"][col] > upper_bound)).sum()
+        parts.append(f"{col}: {outliers}")
+
     state["summary"] = "\n".join(parts)
     return state
 
@@ -104,6 +115,12 @@ def remove_outliers(state: DataState) -> DataState:
     state["df"] = df
     return state
 
+def both(state: DataState) -> DataState:
+    """Clean missing values and remove outliers."""
+    state = handle_missing_values(state)
+    state = remove_outliers(state)
+    return state
+
 
 def describe_data(state: DataState) -> DataState:
     """Describe numeric columns after any cleaning."""
@@ -125,6 +142,7 @@ def route_action(state: DataState) -> str:
     mapping = {
         "clean_missing": "handle_missing_values",
         "remove_outliers": "remove_outliers",
+        "both": "both",
         "none": "describe_data",
     }
     return mapping.get(state["action"], "describe_data")
@@ -141,6 +159,7 @@ workflow.add_node("summarize_data", summarize_data)
 workflow.add_node("reasoning_node", reasoning_node)
 workflow.add_node("handle_missing_values", handle_missing_values)
 workflow.add_node("remove_outliers", remove_outliers)
+workflow.add_node("both", both)
 workflow.add_node("describe_data", describe_data)
 workflow.add_node("output_results", output_results)
 
@@ -151,9 +170,11 @@ workflow.add_conditional_edges("reasoning_node", route_action, {
     "handle_missing_values": "handle_missing_values",
     "remove_outliers": "remove_outliers",
     "describe_data": "describe_data",
+    "both": "both",
 })
 workflow.add_edge("handle_missing_values", "describe_data")
 workflow.add_edge("remove_outliers", "describe_data")
+workflow.add_edge("both", "describe_data")
 workflow.add_edge("describe_data", "output_results")
 workflow.add_edge("output_results", END)
 
@@ -184,7 +205,7 @@ if __name__ == "__main__":
     save_graph_visualization()
     
     # Run the workflow
-    csv_path = str(PROJECT_ROOT / "data" / "missing.csv")
+    csv_path = str(PROJECT_ROOT / "data" / "missing_and_outliers.csv")
     init_state: DataState = {
         "csv_path": csv_path,
         "df": None,
